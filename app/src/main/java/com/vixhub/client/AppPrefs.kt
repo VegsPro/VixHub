@@ -75,4 +75,26 @@ class AppPrefs(context: Context) {
         if (id.isBlank()) return
         setStringList("recent_scripts", listOf(id) + getRecentScripts())
     }
+
+    fun isLoggedIn(): Boolean = sp.getBoolean("logged_in", false)
+
+    fun setSession(user: String, remember: Boolean) {
+        sp.edit()
+            .putBoolean("logged_in", true)
+            .putString("session_user", user)
+            .putBoolean("remember_login", remember)
+            .apply()
+    }
+
+    fun getSessionUser(): String = sp.getString("session_user", "") ?: ""
+
+    fun shouldRemember(): Boolean = sp.getBoolean("remember_login", true)
+
+    fun clearSession() {
+        sp.edit()
+            .putBoolean("logged_in", false)
+            .remove("session_user")
+            .apply()
+    }
+
 }

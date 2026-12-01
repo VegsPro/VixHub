@@ -41,6 +41,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -438,6 +444,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VixHubApp(vm: AppViewModel = viewModel()) {
+    val context = LocalContext.current
+    val prefs = remember { AppPrefs(context) }
+    var loggedIn by remember { mutableStateOf(prefs.isLoggedIn() && prefs.shouldRemember()) }
+    if (!loggedIn) {
+        LoginScreen(onSuccess = { user, remember ->
+            prefs.setSession(user, remember)
+            loggedIn = true
+        })
+        return
+    }
     var screen by remember { mutableStateOf("home") }
     BackHandler(enabled = screen != "home") {
         screen = "home"
@@ -447,7 +463,6 @@ fun VixHubApp(vm: AppViewModel = viewModel()) {
     val status by vm.status.collectAsState()
     val baseUrl by vm.baseUrl.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = LocalContext.current
 
     LaunchedEffect(message) {
         message?.let {
@@ -509,6 +524,12 @@ fun VixHubApp(vm: AppViewModel = viewModel()) {
                 actions = {
                     IconButton(onClick = { vm.refreshUrlAndHealth() }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Обновить")
+                    }
+                    IconButton(onClick = {
+                        prefs.clearSession()
+                        loggedIn = false
+                    }) {
+                        Icon(Icons.Default.Logout, contentDescription = "Выйти")
                     }
                 }
             )
@@ -1702,43 +1723,75 @@ fun ScriptsScreen(vm: AppViewModel) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = { pickScript.launch("*/*") }, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.UploadFile, null)
-                Spacer(Modifier.width(4.dp))
-                Text("Загрузить .py / скрипт")
-            }
+        Button(
+            onClick = { pickScript.launch("*/*") },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3DB8C5), contentColor = Color(0xFF041018))
+        ) {
+            Icon(Icons.Default.UploadFile, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Загрузить .py / скрипт", fontWeight = FontWeight.SemiBold)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { if (scriptId.isNotBlank()) vm.stopScript(scriptId.trim()) },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF9AA6)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x66E86B7A))
             ) {
                 Icon(Icons.Default.Stop, null)
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(6.dp))
                 Text("Стоп")
             }
-        }
-        Button(
-            onClick = { if (scriptId.isNotBlank()) vm.fetchLogs(scriptId.trim()) },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.Article, null)
-            Spacer(Modifier.width(8.dp))
-            Text("Получить логи")
+            Button(
+                onClick = { if (scriptId.isNotBlank()) vm.fetchLogs(scriptId.trim()) },
+                modifier = Modifier.weight(1f).height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A2A40), contentColor = Color(0xFFE8EEFC))
+            ) {
+                Icon(Icons.Default.Article, null)
+                Spacer(Modifier.width(6.dp))
+                Text("Логи")
+            }
         }
         Card(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220)),
+            shape = RoundedCornerShape(16.dp)
         ) {
             Column(Modifier.padding(12.dp).fillMaxSize()) {
-                Text("Логи", fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Логи", fontWeight = FontWeight.SemiBold, color = Color(0xFFE8EEFC))
+                    Text("новые сверху", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8FA3C0))
+                }
                 Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    Text(
-                        logs.ifEmpty { "Логи появятся здесь..." },
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (logs.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                    )
+                val lines = remember(logs) {
+                    logs.replace("\r\n", "\n").split("\n").filter { it.isNotEmpty() }.reversed()
+                }
+                if (lines.isEmpty()) {
+                    Text("Логи появятся здесь…", color = Color(0xFF8FA3C0), style = MaterialTheme.typography.bodySmall)
+                } else {
+                    LazyColumn(Modifier.fillMaxSize(), reverseLayout = false) {
+                        items(lines.size) { idx ->
+                            val line = lines[idx]
+                            val color = when {
+                                line.contains(Regex("error|ошиб|exception|fail|критич", RegexOption.IGNORE_CASE)) -> Color(0xFFFF9AA6)
+                                line.contains(Regex("успех|success|\\bok\\b|запущен|сохранен", RegexOption.IGNORE_CASE)) -> Color(0xFF7DFFA6)
+                                else -> Color(0xFFD0D8E8)
+                            }
+                            Text(
+                                line,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = color,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2007,5 +2060,121 @@ fun ServerUpdateScreen(vm: AppViewModel) {
                 TextButton(onClick = { confirmOpen = false }) { Text("Отмена") }
             }
         )
+    }
+}
+
+
+@Composable
+fun LoginScreen(onSuccess: (user: String, remember: Boolean) -> Unit) {
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var rememberMe by remember { mutableStateOf(true) }
+    var showPass by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color(0xFF1A4060), Color(0xFF0A1628), Color(0xFF071018))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier
+                .padding(24.dp)
+                .fillMaxWidth()
+                .widthIn(max = 420.dp),
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0x99121F38)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33FFFFFF))
+        ) {
+            Column(
+                Modifier.padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("VixHub", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Войдите в аккаунт", color = Color(0xFF8FA3C0), style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    value = user,
+                    onValueChange = { user = it },
+                    label = { Text("User Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF3DB8C5),
+                        unfocusedBorderColor = Color(0x33FFFFFF),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedLabelColor = Color(0xFF8FA3C0),
+                        unfocusedLabelColor = Color(0xFF8FA3C0)
+                    )
+                )
+                OutlinedTextField(
+                    value = pass,
+                    onValueChange = { pass = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = if (showPass) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPass = !showPass }) {
+                            Icon(if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, tint = Color(0xFF8FA3C0))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF3DB8C5),
+                        unfocusedBorderColor = Color(0x33FFFFFF),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedLabelColor = Color(0xFF8FA3C0),
+                        unfocusedLabelColor = Color(0xFF8FA3C0)
+                    )
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(checked = rememberMe, onCheckedChange = { rememberMe = it }, colors = CheckboxDefaults.colors(checkedColor = Color(0xFF3DB8C5)))
+                    Text("Запомнить меня", color = Color(0xFF8FA3C0))
+                }
+                if (error != null) {
+                    Text(error!!, color = Color(0xFFFF9AA6), style = MaterialTheme.typography.bodySmall)
+                }
+                Button(
+                    onClick = {
+                        loading = true
+                        error = null
+                        // Пароль должен совпадать с API-токеном (защита клиента)
+                        if (pass != ApiClient.TOKEN) {
+                            error = "Неверный пароль"
+                            loading = false
+                            return@Button
+                        }
+                        onSuccess(user.ifBlank { "user" }, rememberMe)
+                        loading = false
+                    },
+                    enabled = !loading && pass.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A8BB0), contentColor = Color.White)
+                ) {
+                    Text(if (loading) "Вход…" else "Login", fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = {
+                    val i = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://t.me/VegsPro"))
+                    context.startActivity(i)
+                }) {
+                    Text("Нет аккаунта? Signup", color = Color(0xFF3DB8C5))
+                }
+                Text(
+                    "Регистрация только через Telegram",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0x668FA3C0)
+                )
+            }
+        }
     }
 }
