@@ -701,4 +701,20 @@ object ApiClient {
         }
     }
 
+
+    suspend fun runConsole(cmd: String, cwd: String = ""): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("cmd", cmd).put("cwd", cwd)
+            val body = payload.toString().toRequestBody("application/json".toMediaType())
+            val req = authBuilder("${requireUrl()}/console").post(body).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(JSONObject(text))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
 }

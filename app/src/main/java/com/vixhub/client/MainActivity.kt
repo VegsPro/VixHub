@@ -427,6 +427,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
 
+    fun runConsoleCmd(cmd: String, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.runConsole(cmd)
+                .onSuccess { jo ->
+                    val out = jo.optString("output", "") + "\n[exit " + jo.optInt("exit") + "]"
+                    onDone(out)
+                }
+                .onFailure { onDone("Ошибка: ${it.message}") }
+            _loading.value = false
+        }
+    }
+
     fun fetchServerSource(onLoaded: (String) -> Unit) {
         viewModelScope.launch {
             _loading.value = true
@@ -1783,13 +1796,14 @@ fun ScriptsScreen(vm: AppViewModel) {
     var code by remember { mutableStateOf("") }
     var viaForest by remember { mutableStateOf(false) }
     var proxy by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(0) } // 0 run, 1 code, 2 logs
     val logs by vm.scriptLogs.collectAsState()
     val context = LocalContext.current
 
     val pickScript = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
         if (scriptId.isBlank()) {
-            vm.showMessage("Укажите ID скрипта")
+            vm.showMessage("Укажите ID")
             return@rememberLauncherForActivityResult
         }
         try {
@@ -1798,18 +1812,18 @@ fun ScriptsScreen(vm: AppViewModel) {
                 code = bytes.toString(Charsets.UTF_8)
                 vm.addRecentScript(scriptId.trim())
                 vm.loadScriptWithForest(scriptId.trim(), bytes, viaForest, proxy)
+                tab = 2
             }
         } catch (e: Exception) {
-            vm.showMessage("Ошибка файла: ${e.message}")
+            vm.showMessage("Ошибка: ${e.message}")
         }
     }
 
     val recentScripts = remember { vm.getRecentScripts() }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (recentScripts.isNotEmpty()) {
-            Text("Недавние скрипты", fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                recentScripts.take(6).forEach { id ->
+                recentScripts.take(4).forEach { id ->
                     SuggestionChip(onClick = { scriptId = id }, label = { Text(id) })
                 }
             }
@@ -1821,82 +1835,99 @@ fun ScriptsScreen(vm: AppViewModel) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = viaForest, onCheckedChange = { viaForest = it })
-            Spacer(Modifier.width(8.dp))
-            Text("Через Лес (прокси для зарубежных API)")
+        TabRow(selectedTabIndex = tab) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Запуск") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Код") })
+            Tab(selected = tab == 2, onClick = {
+                tab = 2
+                if (scriptId.isNotBlank()) vm.fetchLogs(scriptId.trim())
+            }, text = { Text("Логи") })
         }
-        if (viaForest) {
-            OutlinedTextField(
-                value = proxy,
-                onValueChange = { proxy = it },
-                label = { Text("Прокси (опц.) http://… или socks5://…") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                onClick = { pickScript.launch("*/*") },
-                modifier = Modifier.weight(1f).height(48.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) { Text("Файл .py") }
-            OutlinedButton(
-                onClick = {
-                    if (scriptId.isNotBlank()) {
-                        vm.loadScriptCode(scriptId.trim()) { c, f, px ->
-                            code = c; viaForest = f; proxy = px
+        when (tab) {
+            0 -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = viaForest, onCheckedChange = { viaForest = it })
+                    Spacer(Modifier.width(8.dp))
+                    Text("Через Лес")
+                }
+                if (viaForest) {
+                    OutlinedTextField(
+                        value = proxy,
+                        onValueChange = { proxy = it },
+                        label = { Text("socks5://127.0.0.1:10808") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Button(
+                    onClick = { pickScript.launch("*/*") },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Выбрать .py и запустить") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            if (scriptId.isNotBlank() && code.isNotBlank()) {
+                                vm.saveScriptCode(scriptId.trim(), code, viaForest, proxy, true)
+                                tab = 2
+                            } else vm.showMessage("Сначала откройте код или выберите файл")
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) { Text("Старт") }
+                    OutlinedButton(
+                        onClick = { if (scriptId.isNotBlank()) vm.stopScript(scriptId.trim()) },
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) { Text("Стоп") }
+                }
+            }
+            1 -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        if (scriptId.isNotBlank()) {
+                            vm.loadScriptCode(scriptId.trim()) { c, f, px ->
+                                code = c; viaForest = f; proxy = px
+                            }
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("Открыть") }
+                    Button(onClick = {
+                        if (scriptId.isNotBlank() && code.isNotBlank())
+                            vm.saveScriptCode(scriptId.trim(), code, viaForest, proxy, false)
+                    }, modifier = Modifier.weight(1f)) { Text("Сохранить") }
+                }
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { code = it },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = MaterialTheme.typography.bodySmall.fontSize
+                    ),
+                    label = { Text("Код") }
+                )
+            }
+            else -> {
+                Button(
+                    onClick = { if (scriptId.isNotBlank()) vm.fetchLogs(scriptId.trim()) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Обновить логи") }
+                val lines = remember(logs) {
+                    logs.replace("\r\n", "\n").split("\n").filter { it.isNotEmpty() }.reversed()
+                }
+                Card(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    LazyColumn(Modifier.padding(10.dp).fillMaxSize()) {
+                        items(lines.size) { i ->
+                            Text(
+                                lines[i],
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFD0D8E8)
+                            )
                         }
                     }
-                },
-                modifier = Modifier.weight(1f).height(48.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) { Text("Открыть код") }
-        }
-        OutlinedTextField(
-            value = code,
-            onValueChange = { code = it },
-            label = { Text("Код скрипта") },
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = MaterialTheme.typography.bodySmall.fontSize)
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                onClick = {
-                    if (scriptId.isNotBlank() && code.isNotBlank())
-                        vm.saveScriptCode(scriptId.trim(), code, viaForest, proxy, false)
-                },
-                modifier = Modifier.weight(1f)
-            ) { Text("Сохранить") }
-            Button(
-                onClick = {
-                    if (scriptId.isNotBlank() && code.isNotBlank())
-                        vm.saveScriptCode(scriptId.trim(), code, viaForest, proxy, true)
-                },
-                modifier = Modifier.weight(1f)
-            ) { Text("Сохр.+старт") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { if (scriptId.isNotBlank()) vm.stopScript(scriptId.trim()) },
-                modifier = Modifier.weight(1f)
-            ) { Text("Стоп") }
-            Button(
-                onClick = { if (scriptId.isNotBlank()) vm.fetchLogs(scriptId.trim()) },
-                modifier = Modifier.weight(1f)
-            ) { Text("Логи") }
-        }
-        val lines = remember(logs) {
-            logs.replace("\r\n", "\n").split("\n").filter { it.isNotEmpty() }.reversed()
-        }
-        Card(
-            modifier = Modifier.fillMaxWidth().height(180.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220)),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            LazyColumn(Modifier.padding(10.dp).fillMaxSize()) {
-                items(lines.size) { i ->
-                    Text(lines[i], fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = Color(0xFFD0D8E8))
                 }
             }
         }
@@ -1904,6 +1935,7 @@ fun ScriptsScreen(vm: AppViewModel) {
 }
 
 @Composable
+
 
 fun SitesScreen(vm: AppViewModel) {
     val context = LocalContext.current
@@ -2172,6 +2204,56 @@ fun ServerUpdateScreen(vm: AppViewModel) {
             Text("Отправить и перезапустить")
         }
     }
+
+    
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Text("Консоль", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            "pip, python, ls — команды на устройстве",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        var consoleCmd by remember { mutableStateOf("python3 -m pip install --user aiogram yt-dlp") }
+        var consoleOut by remember { mutableStateOf("") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { consoleCmd = "python3 -m pip install --user aiogram yt-dlp" },
+                modifier = Modifier.weight(1f)
+            ) { Text("pip aiogram") }
+            OutlinedButton(
+                onClick = { consoleCmd = "python3 -m pip list" },
+                modifier = Modifier.weight(1f)
+            ) { Text("pip list") }
+        }
+        OutlinedTextField(
+            value = consoleCmd,
+            onValueChange = { consoleCmd = it },
+            label = { Text("Команда") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = {
+                if (consoleCmd.isNotBlank()) {
+                    consoleOut = "Выполняю…"
+                    vm.runConsoleCmd(consoleCmd) { consoleOut = it }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Выполнить") }
+        if (consoleOut.isNotEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220))
+            ) {
+                Text(
+                    consoleOut,
+                    modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState()),
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFD0D8E8)
+                )
+            }
+        }
 
     if (confirmOpen) {
         AlertDialog(
