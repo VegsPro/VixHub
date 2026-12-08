@@ -2116,33 +2116,55 @@ fun ServerUpdateScreen(vm: AppViewModel) {
             vm.setServerSecret(secret.trim())
             vm.showMessage("Secret сохранён")
         }) { Text("Сохранить secret") }
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Файл main.go", fontWeight = FontWeight.SemiBold)
-                Text(
-                    selectedName?.let { "$it (${selectedBytes?.size ?: 0} байт)" } ?: "Файл не выбран",
-                    color = if (selectedName == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
-                )
-                OutlinedButton(onClick = { pickGo.launch("*/*") }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.AttachFile, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Выбрать main.go")
-                }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = {
+                    vm.fetchServerSource {
+                        serverCode = it
+                        if (it.isNotBlank()) {
+                            selectedBytes = it.toByteArray(Charsets.UTF_8)
+                            selectedName = "main.go"
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            ) { Text("С сервера") }
+            OutlinedButton(onClick = { pickGo.launch("*/*") }, modifier = Modifier.weight(1f)) {
+                Text("Файл")
             }
         }
+        OutlinedTextField(
+            value = serverCode,
+            onValueChange = {
+                serverCode = it
+                selectedBytes = it.toByteArray(Charsets.UTF_8)
+                selectedName = "main.go"
+            },
+            label = { Text("Код main.go") },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp),
+            textStyle = androidx.compose.ui.text.TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = MaterialTheme.typography.bodySmall.fontSize
+            )
+        )
+        Text(
+            selectedName?.let { "$it (${selectedBytes?.size ?: 0} байт)" } ?: "Код не загружен",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
         Button(
             onClick = {
                 when {
                     secret.isBlank() -> vm.showMessage("Укажите secret")
-                    selectedBytes == null -> vm.showMessage("Выберите файл")
-                    else -> confirmOpen = true
+                    selectedBytes == null && serverCode.isBlank() -> vm.showMessage("Нет кода")
+                    else -> {
+                        if (selectedBytes == null) selectedBytes = serverCode.toByteArray(Charsets.UTF_8)
+                        confirmOpen = true
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = secret.isNotBlank() && selectedBytes != null
+            enabled = secret.isNotBlank() && (selectedBytes != null || serverCode.isNotBlank())
         ) {
             Icon(Icons.Default.CloudUpload, null)
             Spacer(Modifier.width(8.dp))
