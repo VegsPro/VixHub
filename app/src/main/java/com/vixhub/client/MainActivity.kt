@@ -1777,6 +1777,7 @@ fun DatabaseScreen(vm: AppViewModel) {
     }
 }
 
+@Composable
 fun ScriptsScreen(vm: AppViewModel) {
     var scriptId by remember { mutableStateOf("main") }
     var code by remember { mutableStateOf("") }
