@@ -2109,6 +2109,8 @@ fun ServerUpdateScreen(vm: AppViewModel) {
     var selectedBytes by remember { mutableStateOf<ByteArray?>(null) }
     var confirmOpen by remember { mutableStateOf(false) }
     var serverCode by remember { mutableStateOf("") }
+    var consoleCmd by remember { mutableStateOf("python3 -m pip install --user aiogram yt-dlp") }
+    var consoleOut by remember { mutableStateOf("") }
 
     val pickGo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
@@ -2129,11 +2131,11 @@ fun ServerUpdateScreen(vm: AppViewModel) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Обновление main.go", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "POST /update_server?secret=… + Bearer. Go-сервер (main.go): бэкап .bak и перезапуск процесса.",
+            "POST /update_server + secret. После успеха сервер перезапустится.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -2149,6 +2151,7 @@ fun ServerUpdateScreen(vm: AppViewModel) {
             vm.setServerSecret(secret.trim())
             vm.showMessage("Secret сохранён")
         }) { Text("Сохранить secret") }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = {
@@ -2160,11 +2163,12 @@ fun ServerUpdateScreen(vm: AppViewModel) {
                         }
                     }
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).height(44.dp)
             ) { Text("С сервера") }
-            OutlinedButton(onClick = { pickGo.launch("*/*") }, modifier = Modifier.weight(1f)) {
-                Text("Файл")
-            }
+            OutlinedButton(
+                onClick = { pickGo.launch("*/*") },
+                modifier = Modifier.weight(1f).height(44.dp)
+            ) { Text("Файл") }
         }
         OutlinedTextField(
             value = serverCode,
@@ -2174,7 +2178,9 @@ fun ServerUpdateScreen(vm: AppViewModel) {
                 selectedName = "main.go"
             },
             label = { Text("Код main.go") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 160.dp, max = 280.dp),
             textStyle = androidx.compose.ui.text.TextStyle(
                 fontFamily = FontFamily.Monospace,
                 fontSize = MaterialTheme.typography.bodySmall.fontSize
@@ -2196,75 +2202,80 @@ fun ServerUpdateScreen(vm: AppViewModel) {
                     }
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
             enabled = secret.isNotBlank() && (selectedBytes != null || serverCode.isNotBlank())
         ) {
             Icon(Icons.Default.CloudUpload, null)
             Spacer(Modifier.width(8.dp))
             Text("Отправить и перезапустить")
         }
-    }
 
-    
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
         Text("Консоль", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(
-            "pip, python, ls — команды на устройстве",
+            "pip, python, ls — на устройстве с сервером",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        var consoleCmd by remember { mutableStateOf("python3 -m pip install --user aiogram yt-dlp") }
-        var consoleOut by remember { mutableStateOf("") }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { consoleCmd = "python3 -m pip install --user aiogram yt-dlp" },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).height(40.dp)
             ) { Text("pip aiogram") }
             OutlinedButton(
                 onClick = { consoleCmd = "python3 -m pip list" },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).height(40.dp)
             ) { Text("pip list") }
         }
         OutlinedTextField(
             value = consoleCmd,
             onValueChange = { consoleCmd = it },
             label = { Text("Команда") },
+            singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         Button(
             onClick = {
-                if (consoleCmd.isNotBlank()) {
+                if (consoleCmd.isBlank()) {
+                    vm.showMessage("Введите команду")
+                } else {
                     consoleOut = "Выполняю…"
                     vm.runConsoleCmd(consoleCmd) { consoleOut = it }
                 }
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().height(48.dp)
         ) { Text("Выполнить") }
         if (consoleOut.isNotEmpty()) {
             Card(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220))
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220)),
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Text(
                     consoleOut,
-                    modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .padding(12.dp)
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFD0D8E8)
                 )
             }
         }
+    }
 
     if (confirmOpen) {
         AlertDialog(
             onDismissRequest = { confirmOpen = false },
-            title = { Text("Подтвердите обновление") },
-            text = { Text("Сервер перезапустится с «${selectedName}». Продолжить?") },
+            title = { Text("Обновить сервер?") },
+            text = { Text("Будет отправлен main.go и выполнен перезапуск.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmOpen = false
-                    vm.setServerSecret(secret.trim()); vm.updateServer(secret.trim(), selectedBytes!!, selectedName ?: "main.go")
-                }) { Text("Обновить") }
+                    val bytes = selectedBytes ?: serverCode.toByteArray(Charsets.UTF_8)
+                    vm.updateServer(secret.trim(), bytes, selectedName ?: "main.go")
+                }) { Text("Да") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmOpen = false }) { Text("Отмена") }
