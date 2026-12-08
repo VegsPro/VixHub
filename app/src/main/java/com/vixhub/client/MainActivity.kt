@@ -79,6 +79,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import org.json.JSONObject
+import org.json.JSONArray
 import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -377,6 +379,96 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     showMessage("Удалено")
                 }
                 .onFailure { _dbResult.value = "Ошибка: ${it.message}" }
+            _loading.value = false
+        }
+    }
+
+
+    fun saveScriptCode(id: String, code: String, viaForest: Boolean, proxy: String, restart: Boolean) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.saveScriptFile(id, code, viaForest, proxy, restart)
+                .onSuccess {
+                    showMessage(it)
+                    if (restart) fetchLogs(id)
+                }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+
+    fun loadScriptCode(id: String, onLoaded: (code: String, forest: Boolean, proxy: String) -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.getScriptFile(id)
+                .onSuccess { jo ->
+                    onLoaded(
+                        jo.optString("code", ""),
+                        jo.optBoolean("via_forest", false),
+                        jo.optString("proxy", "")
+                    )
+                }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+
+    fun loadScriptWithForest(id: String, bytes: ByteArray, viaForest: Boolean, proxy: String) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.loadScriptForest(id, bytes, viaForest, proxy)
+                .onSuccess {
+                    showMessage(it)
+                    fetchLogs(id)
+                }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+
+
+    fun fetchServerSource(onLoaded: (String) -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.getServerSource()
+                .onSuccess { onLoaded(it) }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+
+    fun listProjectFiles(project: String, onLoaded: (List<Pair<String, Long>>) -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.listWebFiles(project)
+                .onSuccess { arr ->
+                    val list = (0 until arr.length()).mapNotNull { i ->
+                        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                        o.optString("path") to o.optLong("size")
+                    }
+                    onLoaded(list)
+                }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+
+    fun openProjectFile(project: String, path: String, onLoaded: (String) -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.getWebFile(project, path)
+                .onSuccess { onLoaded(it) }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+
+    fun saveProjectFile(project: String, path: String, content: String) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.saveWebFile(project, path, content)
+                .onSuccess { showMessage(it) }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
             _loading.value = false
         }
     }
@@ -1685,9 +1777,11 @@ fun DatabaseScreen(vm: AppViewModel) {
     }
 }
 
-@Composable
 fun ScriptsScreen(vm: AppViewModel) {
     var scriptId by remember { mutableStateOf("main") }
+    var code by remember { mutableStateOf("") }
+    var viaForest by remember { mutableStateOf(false) }
+    var proxy by remember { mutableStateOf("") }
     val logs by vm.scriptLogs.collectAsState()
     val context = LocalContext.current
 
@@ -1699,7 +1793,10 @@ fun ScriptsScreen(vm: AppViewModel) {
         }
         try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                vm.addRecentScript(scriptId.trim()); vm.loadScript(scriptId.trim(), stream.readBytes())
+                val bytes = stream.readBytes()
+                code = bytes.toString(Charsets.UTF_8)
+                vm.addRecentScript(scriptId.trim())
+                vm.loadScriptWithForest(scriptId.trim(), bytes, viaForest, proxy)
             }
         } catch (e: Exception) {
             vm.showMessage("Ошибка файла: ${e.message}")
@@ -1707,7 +1804,7 @@ fun ScriptsScreen(vm: AppViewModel) {
     }
 
     val recentScripts = remember { vm.getRecentScripts() }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (recentScripts.isNotEmpty()) {
             Text("Недавние скрипты", fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1723,84 +1820,90 @@ fun ScriptsScreen(vm: AppViewModel) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Button(
-            onClick = { pickScript.launch("*/*") },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3DB8C5), contentColor = Color(0xFF041018))
-        ) {
-            Icon(Icons.Default.UploadFile, null)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = viaForest, onCheckedChange = { viaForest = it })
             Spacer(Modifier.width(8.dp))
-            Text("Загрузить .py / скрипт", fontWeight = FontWeight.SemiBold)
+            Text("Через Лес (прокси для зарубежных API)")
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { if (scriptId.isNotBlank()) vm.stopScript(scriptId.trim()) },
-                modifier = Modifier.weight(1f).height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF9AA6)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x66E86B7A))
-            ) {
-                Icon(Icons.Default.Stop, null)
-                Spacer(Modifier.width(6.dp))
-                Text("Стоп")
-            }
+        if (viaForest) {
+            OutlinedTextField(
+                value = proxy,
+                onValueChange = { proxy = it },
+                label = { Text("Прокси (опц.) http://… или socks5://…") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
-                onClick = { if (scriptId.isNotBlank()) vm.fetchLogs(scriptId.trim()) },
+                onClick = { pickScript.launch("*/*") },
                 modifier = Modifier.weight(1f).height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A2A40), contentColor = Color(0xFFE8EEFC))
-            ) {
-                Icon(Icons.Default.Article, null)
-                Spacer(Modifier.width(6.dp))
-                Text("Логи")
-            }
-        }
-        Card(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220)),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(Modifier.padding(12.dp).fillMaxSize()) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Логи", fontWeight = FontWeight.SemiBold, color = Color(0xFFE8EEFC))
-                    Text("новые сверху", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8FA3C0))
-                }
-                Spacer(Modifier.height(8.dp))
-                val lines = remember(logs) {
-                    logs.replace("\r\n", "\n").split("\n").filter { it.isNotEmpty() }.reversed()
-                }
-                if (lines.isEmpty()) {
-                    Text("Логи появятся здесь…", color = Color(0xFF8FA3C0), style = MaterialTheme.typography.bodySmall)
-                } else {
-                    LazyColumn(Modifier.fillMaxSize(), reverseLayout = false) {
-                        items(lines.size) { idx ->
-                            val line = lines[idx]
-                            val color = when {
-                                line.contains(Regex("error|ошиб|exception|fail|критич", RegexOption.IGNORE_CASE)) -> Color(0xFFFF9AA6)
-                                line.contains(Regex("успех|success|\\bok\\b|запущен|сохранен", RegexOption.IGNORE_CASE)) -> Color(0xFF7DFFA6)
-                                else -> Color(0xFFD0D8E8)
-                            }
-                            Text(
-                                line,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = color,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                            )
+                shape = RoundedCornerShape(14.dp)
+            ) { Text("Файл .py") }
+            OutlinedButton(
+                onClick = {
+                    if (scriptId.isNotBlank()) {
+                        vm.loadScriptCode(scriptId.trim()) { c, f, px ->
+                            code = c; viaForest = f; proxy = px
                         }
                     }
+                },
+                modifier = Modifier.weight(1f).height(48.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) { Text("Открыть код") }
+        }
+        OutlinedTextField(
+            value = code,
+            onValueChange = { code = it },
+            label = { Text("Код скрипта") },
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = MaterialTheme.typography.bodySmall.fontSize)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    if (scriptId.isNotBlank() && code.isNotBlank())
+                        vm.saveScriptCode(scriptId.trim(), code, viaForest, proxy, false)
+                },
+                modifier = Modifier.weight(1f)
+            ) { Text("Сохранить") }
+            Button(
+                onClick = {
+                    if (scriptId.isNotBlank() && code.isNotBlank())
+                        vm.saveScriptCode(scriptId.trim(), code, viaForest, proxy, true)
+                },
+                modifier = Modifier.weight(1f)
+            ) { Text("Сохр.+старт") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { if (scriptId.isNotBlank()) vm.stopScript(scriptId.trim()) },
+                modifier = Modifier.weight(1f)
+            ) { Text("Стоп") }
+            Button(
+                onClick = { if (scriptId.isNotBlank()) vm.fetchLogs(scriptId.trim()) },
+                modifier = Modifier.weight(1f)
+            ) { Text("Логи") }
+        }
+        val lines = remember(logs) {
+            logs.replace("\r\n", "\n").split("\n").filter { it.isNotEmpty() }.reversed()
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth().height(180.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220)),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            LazyColumn(Modifier.padding(10.dp).fillMaxSize()) {
+                items(lines.size) { i ->
+                    Text(lines[i], fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = Color(0xFFD0D8E8))
                 }
             }
         }
     }
 }
 
-
-
 @Composable
+
 fun SitesScreen(vm: AppViewModel) {
     val context = LocalContext.current
     val baseUrl by vm.baseUrl.collectAsState()
@@ -1972,12 +2075,14 @@ fun ServerUpdateScreen(vm: AppViewModel) {
     var selectedName by remember { mutableStateOf<String?>(null) }
     var selectedBytes by remember { mutableStateOf<ByteArray?>(null) }
     var confirmOpen by remember { mutableStateOf(false) }
+    var serverCode by remember { mutableStateOf("") }
 
     val pickGo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
         try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 selectedBytes = stream.readBytes()
+                serverCode = selectedBytes?.toString(Charsets.UTF_8) ?: ""
                 val name = uri.lastPathSegment?.substringAfterLast('/') ?: "main.go"
                 selectedName = if (name.contains('.')) name else "main.go"
             }

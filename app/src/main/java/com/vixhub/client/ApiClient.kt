@@ -32,7 +32,7 @@ object ApiClient {
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()
-                        .header("User-Agent", "VixHub-Android/1.7 OkHttp")
+                        .header("User-Agent", "VixHub-Android/1.9 OkHttp")
                         .build()
                 )
             }
@@ -581,4 +581,124 @@ object ApiClient {
         val id = projectId.trim().trim('/')
         return "$PUBLIC_BASE/web/$id/"
     }
+
+    suspend fun loadScriptForest(id: String, bytes: ByteArray, viaForest: Boolean, proxy: String = ""): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val q = buildString {
+                    if (viaForest) append("forest=1")
+                    if (proxy.isNotBlank()) {
+                        if (isNotEmpty()) append('&')
+                        append("proxy=").append(enc(proxy))
+                    }
+                }
+                val url = "${requireUrl()}/loadfile/${enc(id)}" + if (q.isNotEmpty()) "?$q" else ""
+                val body = bytes.toRequestBody("application/octet-stream".toMediaType())
+                val req = authBuilder(url).post(body).build()
+                client.newCall(req).execute().use { res ->
+                    val text = res.body?.string().orEmpty()
+                    if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                    Result.success(msgOr(text, "Запущен"))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun getScriptFile(id: String): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val req = authBuilder("${requireUrl()}/scriptfile/${enc(id)}").get().build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(JSONObject(text))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveScriptFile(
+        id: String,
+        code: String,
+        viaForest: Boolean,
+        proxy: String,
+        restart: Boolean
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject()
+                .put("code", code)
+                .put("via_forest", viaForest)
+                .put("proxy", proxy)
+                .put("restart", restart)
+            val body = payload.toString().toRequestBody("application/json".toMediaType())
+            val req = authBuilder("${requireUrl()}/scriptfile/${enc(id)}").post(body).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(msgOr(text, "Сохранено"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun listWebFiles(project: String): Result<JSONArray> = withContext(Dispatchers.IO) {
+        try {
+            val req = authBuilder("${requireUrl()}/webfiles/${enc(project)}").get().build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                val arr = JSONObject(text).optJSONArray("files") ?: JSONArray()
+                Result.success(arr)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getWebFile(project: String, path: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val segs = path.trim('/').split('/').joinToString("/") { enc(it) }
+            val req = authBuilder("${requireUrl()}/webfiles/${enc(project)}/$segs").get().build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(JSONObject(text).optString("content", ""))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveWebFile(project: String, path: String, content: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val segs = path.trim('/').split('/').joinToString("/") { enc(it) }
+                val payload = JSONObject().put("content", content)
+                val body = payload.toString().toRequestBody("application/json".toMediaType())
+                val req = authBuilder("${requireUrl()}/webfiles/${enc(project)}/$segs").post(body).build()
+                client.newCall(req).execute().use { res ->
+                    val text = res.body?.string().orEmpty()
+                    if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                    Result.success(msgOr(text, "Сохранено"))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun getServerSource(): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val req = authBuilder("${requireUrl()}/server_source").get().build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(JSONObject(text).optString("code", ""))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
 }
