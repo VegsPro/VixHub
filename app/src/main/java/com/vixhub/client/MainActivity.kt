@@ -2379,7 +2379,10 @@ fun BotsScreen(vm: AppViewModel) {
         vm.bothostBots { botsJson = it }
     }
 
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(Unit) {
+        vm.bothostDiscover { hostInfo = it }
+        reload()
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),

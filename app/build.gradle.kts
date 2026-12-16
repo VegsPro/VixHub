@@ -21,8 +21,8 @@ android {
         applicationId = "com.vixhub.client"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.10.0"
+        versionCode = 28
+        versionName = "1.10.1"
     }
 
     signingConfigs {
