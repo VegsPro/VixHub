@@ -79,6 +79,8 @@ class AppPrefs(context: Context) {
     fun isLoggedIn(): Boolean = sp.getBoolean("logged_in", false)
 
     fun setSession(user: String, remember: Boolean) {
+        try { ApiClient.sessionUser = user } catch (_: Throwable) {}
+
         sp.edit()
             .putBoolean("logged_in", true)
             .putString("session_user", user)
@@ -98,3 +100,4 @@ class AppPrefs(context: Context) {
     }
 
 }
+    

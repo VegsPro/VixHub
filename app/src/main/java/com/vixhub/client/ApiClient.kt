@@ -717,4 +717,94 @@ object ApiClient {
         }
     }
 
+
+    @Volatile
+    var sessionUser: String = "default"
+
+    suspend fun bothostDiscover(): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val req = authBuilder("${requireUrl()}/bothost/discover").get().header("X-User", prefsUser()).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(JSONObject(text))
+            }
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun bothostStatus(): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val req = authBuilder("${requireUrl()}/bothost/status").get().header("X-User", prefsUser()).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(JSONObject(text))
+            }
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun bothostConnect(host: String): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("host", host).toString().toRequestBody("application/json".toMediaType())
+            val req = authBuilder("${requireUrl()}/bothost/connect").post(body).header("X-User", prefsUser()).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(JSONObject(text))
+            }
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun bothostBots(): Result<JSONArray> = withContext(Dispatchers.IO) {
+        try {
+            val req = authBuilder("${requireUrl()}/bothost/bots").get().header("X-User", prefsUser()).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(JSONObject(text).optJSONArray("bots") ?: JSONArray())
+            }
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun bothostUpload(bytes: ByteArray, name: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val body = bytes.toRequestBody("application/octet-stream".toMediaType())
+            val url = "${requireUrl()}/bothost/bots/upload?name=${enc(name)}"
+            val req = authBuilder(url).post(body).header("X-User", prefsUser()).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(msgOr(text, "Загружено"))
+            }
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun bothostAction(id: String, action: String, name: String? = null): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val b = if (name != null) JSONObject().put("name", name).toString().toRequestBody("application/json".toMediaType())
+                     else ByteArray(0).toRequestBody(null)
+            val req = authBuilder("${requireUrl()}/bothost/bots/${enc(id)}/$action").post(b).header("X-User", prefsUser()).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                Result.success(msgOr(text, "OK"))
+            }
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun bothostLogs(id: String, count: Int = 100): Result<List<String>> = withContext(Dispatchers.IO) {
+        try {
+            val req = authBuilder("${requireUrl()}/bothost/bots/${enc(id)}/logs?count=$count").get().header("X-User", prefsUser()).build()
+            client.newCall(req).execute().use { res ->
+                val text = res.body?.string().orEmpty()
+                if (!res.isSuccessful) return@withContext Result.failure(parseError(res.code, text))
+                val arr = JSONObject(text).optJSONArray("lines") ?: JSONArray()
+                val list = (0 until arr.length()).map { arr.optString(it) }
+                Result.success(list)
+            }
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    private fun prefsUser(): String = sessionUser.ifBlank { "default" }
+
 }

@@ -106,6 +106,7 @@ data class MenuTile(val screen: String, val title: String, val icon: androidx.co
 val MenuTiles = listOf(
     MenuTile("storage", "Файлы", Icons.Filled.Folder, Color(0xFF00D4FF)),
     MenuTile("database", "Базы", Icons.Filled.Storage, Color(0xFF80CBC4)),
+    MenuTile("bots", "Боты", Icons.Filled.Android, Color(0xFF80CBC4)),
     MenuTile("scripts", "Скрипты", Icons.Filled.Code, Color(0xFFFFB74D)),
     MenuTile("sites", "Сайты", Icons.Filled.Language, Color(0xFFCE93D8)),
     MenuTile("server", "Сервер", Icons.Filled.CloudUpload, Color(0xFFEF9A9A))
@@ -486,6 +487,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
+    fun bothostDiscover(onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.bothostDiscover()
+                .onSuccess {
+                    val arr = it.optJSONArray("devices") ?: JSONArray()
+                    val sb = StringBuilder()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        sb.append(o.optString("host")).append(" — ").append(o.optString("name")).append("\n")
+                    }
+                    onDone(if (sb.isEmpty()) "Никого не найдено" else sb.toString())
+                }
+                .onFailure { onDone("Ошибка: ${it.message}") }
+            _loading.value = false
+        }
+    }
+    fun bothostConnect(host: String) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.bothostConnect(host)
+                .onSuccess { showMessage(it.optString("message", "Подключено")) }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+    fun bothostBots(onDone: (JSONArray) -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.bothostBots()
+                .onSuccess { onDone(it) }
+                .onFailure { showMessage(it.message ?: "Ошибка"); onDone(JSONArray()) }
+            _loading.value = false
+        }
+    }
+    fun bothostUpload(bytes: ByteArray, name: String) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.bothostUpload(bytes, name)
+                .onSuccess { showMessage(it) }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+    fun bothostAction(id: String, action: String, name: String? = null) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.bothostAction(id, action, name)
+                .onSuccess { showMessage(it) }
+                .onFailure { showMessage(it.message ?: "Ошибка") }
+            _loading.value = false
+        }
+    }
+    fun bothostLogs(id: String, onDone: (List<String>) -> Unit) {
+        viewModelScope.launch {
+            _loading.value = true
+            ApiClient.bothostLogs(id)
+                .onSuccess { onDone(it) }
+                .onFailure { showMessage(it.message ?: "Ошибка"); onDone(emptyList()) }
+            _loading.value = false
+        }
+    }
+
     fun loadScript(id: String, bytes: ByteArray) {
         viewModelScope.launch {
             _loading.value = true
@@ -672,6 +737,7 @@ fun VixHubApp(vm: AppViewModel = viewModel()) {
                 )
                 "storage" -> StorageScreen(vm)
                 "database" -> DatabaseScreen(vm)
+                "bots" -> BotsScreen(vm)
                 "scripts" -> ScriptsScreen(vm)
                 "sites" -> SitesScreen(vm)
                 "server" -> ServerUpdateScreen(vm)
@@ -2281,6 +2347,162 @@ fun ServerUpdateScreen(vm: AppViewModel) {
                 TextButton(onClick = { confirmOpen = false }) { Text("Отмена") }
             }
         )
+    }
+}
+
+
+
+@Composable
+fun BotsScreen(vm: AppViewModel) {
+    val context = LocalContext.current
+    var hostInfo by remember { mutableStateOf("Нажми «Найти хост»") }
+    var manualIp by remember { mutableStateOf("") }
+    var botsJson by remember { mutableStateOf(JSONArray()) }
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    var logs by remember { mutableStateOf("") }
+    var rename by remember { mutableStateOf("") }
+
+    val pickPy = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val bytes = stream.readBytes()
+                val name = uri.lastPathSegment?.substringAfterLast('/') ?: "bot.py"
+                vm.bothostUpload(bytes, if (name.endsWith(".py")) name else "$name.py")
+            }
+        } catch (e: Exception) {
+            vm.showMessage(e.message ?: "Ошибка файла")
+        }
+    }
+
+    fun reload() {
+        vm.bothostBots { botsJson = it }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("Хост ботов", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(hostInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = {
+                    vm.bothostDiscover {
+                        hostInfo = it
+                        val first = it.lineSequence().firstOrNull()?.substringBefore(" —")?.trim().orEmpty()
+                        if (first.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+"))) manualIp = first
+                    }
+                },
+                modifier = Modifier.weight(1f).height(44.dp)
+            ) { Text("Найти") }
+            OutlinedButton(onClick = { reload() }, modifier = Modifier.weight(1f).height(44.dp)) { Text("Список") }
+        }
+        OutlinedTextField(
+            value = manualIp,
+            onValueChange = { manualIp = it },
+            label = { Text("IP хоста") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = { if (manualIp.isNotBlank()) vm.bothostConnect(manualIp.trim()) },
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("Подключить") }
+
+        Text("Боты", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        val n = botsJson.length()
+        if (n == 0) {
+            Text("Пока пусто — загрузите .py", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        for (i in 0 until n) {
+            val b = botsJson.optJSONObject(i) ?: continue
+            val id = b.optString("id")
+            val name = b.optString("name", id)
+            val status = b.optString("status", "?")
+            val owner = b.optString("owner", "")
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedId = id; rename = name },
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selectedId == id) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(name, fontWeight = FontWeight.SemiBold)
+                    Text("ID $id · $status" + if (owner.isNotBlank()) " · $owner" else "",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        Button(
+            onClick = { pickPy.launch("*/*") },
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("Загрузить .py") }
+
+        if (selectedId != null) {
+            Text("Управление: $selectedId", fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("start" to "Старт", "stop" to "Стоп", "restart" to "Рестарт").forEach { (a, label) ->
+                    OutlinedButton(
+                        onClick = { vm.bothostAction(selectedId!!, a); reload() },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(label, style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        vm.bothostLogs(selectedId!!) { lines ->
+                            logs = lines.asReversed().joinToString("\n")
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Логи") }
+                OutlinedButton(
+                    onClick = { vm.bothostAction(selectedId!!, "claim"); reload() },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Мой") }
+                OutlinedButton(
+                    onClick = {
+                        vm.bothostAction(selectedId!!, "delete")
+                        selectedId = null
+                        reload()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Удалить") }
+            }
+            OutlinedTextField(
+                value = rename,
+                onValueChange = { rename = it },
+                label = { Text("Имя") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(
+                onClick = { vm.bothostAction(selectedId!!, "rename", rename); reload() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Переименовать") }
+            if (logs.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1220))
+                ) {
+                    Text(
+                        logs,
+                        modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState()),
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFD0D8E8)
+                    )
+                }
+            }
+        }
     }
 }
 
